@@ -1,5 +1,6 @@
 
 import * as dotenv from 'dotenv';
+import { withRetry } from '../utils/error-handler';
 
 dotenv.config();
 
@@ -52,6 +53,29 @@ export class PRFetcher {
   }
 
   /**
+   * Retry temporary GitHub API failures.
+   */
+  private async fetchWithRetry(
+    url: string,
+    init?: RequestInit
+  ): Promise<Response> {
+    return withRetry(async () => {
+      const response = await fetch(url, init);
+
+      if (
+        response.status === 429 ||
+        response.status >= 500
+      ) {
+        throw new Error(
+          `Temporary GitHub API error: ${response.status}`
+        );
+      }
+
+      return response;
+    });
+  }
+
+  /**
    * Fetch PR metadata and obtain its head commit SHA.
    */
   private async getPullRequestHeadSha(
@@ -63,7 +87,7 @@ export class PRFetcher {
       `${this.baseUrl}/repos/${encodeURIComponent(owner)}` +
       `/${encodeURIComponent(repo)}/pulls/${prNumber}`;
 
-    const response = await fetch(url, {
+    const response = await this.fetchWithRetry(url, {
       method: 'GET',
       headers: this.getHeaders()
     });
@@ -120,7 +144,7 @@ export class PRFetcher {
         `/${encodeURIComponent(repo)}/pulls/${prNumber}/files` +
         `?per_page=100&page=${page}`;
 
-      const response = await fetch(url, {
+      const response = await this.fetchWithRetry(url, {
         method: 'GET',
         headers: this.getHeaders()
       });
@@ -193,7 +217,7 @@ export class PRFetcher {
       `/${encodeURIComponent(repo)}/contents/${encodedPath}` +
       `?ref=${encodeURIComponent(headSha)}`;
 
-    const response = await fetch(url, {
+    const response = await this.fetchWithRetry(url, {
       method: 'GET',
       headers: this.getHeaders()
     });
@@ -222,7 +246,7 @@ export class PRFetcher {
     }
 
     if (data.download_url) {
-      const downloadResponse = await fetch(data.download_url);
+      const downloadResponse = await this.fetchWithRetry(data.download_url);
 
       if (!downloadResponse.ok) {
         throw new Error(

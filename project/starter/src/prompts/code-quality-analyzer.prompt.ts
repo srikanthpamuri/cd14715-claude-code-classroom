@@ -13,6 +13,9 @@ Analyze the supplied source file for:
 Instructions:
 - Read relevant surrounding files when necessary.
 - Use Read, Grep and Glob.
+- When analyzing JavaScript or TypeScript files, invoke the
+  javascript-best-practices skill using the Skill tool
+  before reporting issues.
 - Inspect existing project conventions.
 - Report only genuine, evidence-based findings.
 - Include accurate line numbers.

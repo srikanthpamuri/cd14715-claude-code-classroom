@@ -67,43 +67,69 @@ export async function withRetry<T>(
   maxRetries: number = 3,
   delayMs: number = 1000
 ): Promise<T> {
-  // TODO: Implement retry logic with exponential backoff
-  // Hints:
-  // - Use a for loop from 1 to maxRetries
-  // - Use try/catch to catch errors
-  // - Calculate backoff: delayMs * Math.pow(2, attempt - 1)
-  // - Add jitter: Math.random() * 100
-  // - Use setTimeout wrapped in Promise for delay
-  // - Throw ReviewError with ErrorCodes.RETRY_EXHAUSTED if all retries fail
+  if (maxRetries < 1) {
+    throw new RangeError('maxRetries must be at least 1');
+  }
 
-  throw new Error('Not implemented');
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+
+      if (attempt < maxRetries) {
+        const backoff =
+          delayMs * Math.pow(2, attempt - 1) +
+          Math.random() * 100;
+
+        await new Promise(resolve =>
+          setTimeout(resolve, backoff)
+        );
+      }
+    }
+  }
+
+  throw new ReviewError(
+    `Failed after ${maxRetries} attempts: ${formatError(lastError)}`,
+    ErrorCodes.RETRY_EXHAUSTED
+  );
 }
 
 /**
- * Wrap an async function with timeout
- *
- * This function races the provided function against a timeout.
- * Whichever completes first wins.
- *
- * @param fn - Async function to wrap
- * @param timeoutMs - Timeout in milliseconds
- * @param errorMessage - Custom error message
- * @returns The result of the function if it completes before timeout
- * @throws ReviewError with AGENT_TIMEOUT code if timeout is reached
+ * Wrap an async function with timeout.
  */
 export async function withTimeout<T>(
   fn: () => Promise<T>,
   timeoutMs: number,
   errorMessage: string = 'Operation timed out'
 ): Promise<T> {
-  // TODO: Implement timeout wrapper using Promise.race
-  // Hints:
-  // - Use Promise.race to race fn() against a timeout promise
-  // - The timeout promise should reject after timeoutMs milliseconds
-  // - Throw ReviewError with ErrorCodes.AGENT_TIMEOUT on timeout
-  // - Include timeoutMs in metadata
+  if (timeoutMs <= 0) {
+    throw new RangeError('timeoutMs must be positive');
+  }
 
-  throw new Error('Not implemented');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new ReviewError(
+          errorMessage,
+          ErrorCodes.AGENT_TIMEOUT,
+          { timeoutMs }
+        )
+      );
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([fn(), timeout]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 /**

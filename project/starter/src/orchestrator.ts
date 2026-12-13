@@ -3,6 +3,10 @@ import { query, type AgentDefinition } from '@anthropic-ai/claude-agent-sdk';
 
 import { ReviewReport } from './types/report-types';
 import { PRFetcher } from './fetchers/pr-fetcher';
+import {
+  withRetry,
+  withTimeout
+} from './utils/error-handler';
 
 import {
   codeQualityAnalyzer,
@@ -63,7 +67,9 @@ ${content}
   for await (const message of query({
     prompt,
     options: {
-      allowedTools: ['Task'],
+      allowedTools: ['Task', 'Skill'],
+      settingSources: ['project'],
+      cwd: process.env.PROJECT_ROOT ?? process.cwd(),
       agents: {
         [agentName]: agentDefinition
       },
@@ -118,12 +124,13 @@ export class CodeReviewOrchestrator {
       `Starting review for ${owner}/${repo} PR #${prNumber}`
     );
 
-    const changedFiles =
-      await this.prFetcher.getPullRequestFiles(
+    const changedFiles = await withRetry(() =>
+      this.prFetcher.getPullRequestFiles(
         owner,
         repo,
         prNumber
-      );
+      )
+    );
 
     const excludedPatterns = [
       /^vendor\//,
@@ -157,39 +164,52 @@ export class CodeReviewOrchestrator {
     const fileReviews = await Promise.all(
       reviewableFiles.map(async file => {
 
-        const content =
-          await this.prFetcher.getFileContent(
+        const content = await withRetry(() =>
+          this.prFetcher.getFileContent(
             owner,
             repo,
             file
-          );
+          )
+        );
 
         console.log(`Analyzing: ${file}`);
 
         const results = await Promise.allSettled([
 
-          runSubagent<CodeQualityResult>(
-            'code-quality-analyzer',
-            codeQualityAnalyzer,
-            file,
-            content,
-            CodeQualityResultJSONSchema
+          withTimeout(
+            () => runSubagent<CodeQualityResult>(
+              'code-quality-analyzer',
+              codeQualityAnalyzer,
+              file,
+              content,
+              CodeQualityResultJSONSchema
+            ),
+            300000,
+            `code-quality-analyzer timed out on ${file}`
           ),
 
-          runSubagent<TestCoverageResult>(
-            'test-coverage-analyzer',
-            testCoverageAnalyzer,
-            file,
-            content,
-            TestCoverageResultJSONSchema
+          withTimeout(
+            () => runSubagent<TestCoverageResult>(
+              'test-coverage-analyzer',
+              testCoverageAnalyzer,
+              file,
+              content,
+              TestCoverageResultJSONSchema
+            ),
+            300000,
+            `test-coverage-analyzer timed out on ${file}`
           ),
 
-          runSubagent<RefactoringSuggestion>(
-            'refactoring-suggester',
-            refactoringSuggester,
-            file,
-            content,
-            RefactoringSuggestionJSONSchema
+          withTimeout(
+            () => runSubagent<RefactoringSuggestion>(
+              'refactoring-suggester',
+              refactoringSuggester,
+              file,
+              content,
+              RefactoringSuggestionJSONSchema
+            ),
+            300000,
+            `refactoring-suggester timed out on ${file}`
           )
 
         ]);
@@ -226,8 +246,10 @@ export class CodeReviewOrchestrator {
                 qualityResult.value
               )
             : CodeQualityResultSchema.parse({
+                file,
+                issues: [],
                 overallScore: 0,
-                issues: []
+                summary: 'Code quality analysis failed.'
               });
 
         const testCoverage =
@@ -236,7 +258,12 @@ export class CodeReviewOrchestrator {
                 testResult.value
               )
             : TestCoverageResultSchema.parse({
-                untestedPaths: []
+                file,
+                hasTests: false,
+                testFiles: [],
+                untestedPaths: [],
+                coverageEstimate: 0,
+                summary: 'Test coverage analysis failed.'
               });
 
         const refactorings =
@@ -245,7 +272,9 @@ export class CodeReviewOrchestrator {
                 refactorResult.value
               )
             : RefactoringSuggestionSchema.parse({
-                suggestions: []
+                file,
+                suggestions: [],
+                summary: 'Refactoring analysis failed.'
               });
 
         return {

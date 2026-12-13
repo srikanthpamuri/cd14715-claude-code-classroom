@@ -72,18 +72,20 @@ export class RateLimiter {
    * @param actualTokens - Actual tokens used (updates estimate)
    */
   release(actualTokens?: number): void {
-    this.activeRequests = Math.max(0, this.activeRequests - 1);
+  this.activeRequests = Math.max(0, this.activeRequests - 1);
 
-    // Update last request with actual token count if provided
-    if (actualTokens !== undefined && this.requestHistory.length > 0) {
-      const lastRequest = this.requestHistory[this.requestHistory.length - 1];
+  // Update last request with actual token count if provided
+  if (actualTokens !== undefined && this.requestHistory.length > 0) {
+    const lastRequest = this.requestHistory[this.requestHistory.length - 1];
+    if (lastRequest) {
       lastRequest.tokens = actualTokens;
     }
-
-    // Wake up next waiting request
-    const next = this.waitQueue.shift();
-    if (next) next();
   }
+
+  // Wake up next waiting request
+  const next = this.waitQueue.shift();
+  if (next) next();
+}
 
   /**
    * Get current rate limit status
